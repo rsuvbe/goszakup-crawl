@@ -3,6 +3,7 @@
 Usage:
   uv run scripts/crawl.py --out crawl --minutes 50              # continue from crawl/state.json
   uv run scripts/crawl.py --out crawl --minutes 5 --start 18096980
+  uv run scripts/crawl.py --out crawl --minutes 0 --start 18097000 --backfill 18063243 18096999
 """
 import argparse
 import sys
@@ -18,8 +19,11 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=Path("crawl"))
     ap.add_argument("--minutes", type=float, default=50)
     ap.add_argument("--start", type=int, help="first ID to check (overrides state.json)")
+    ap.add_argument("--backfill", type=int, nargs=2, metavar=("FIRST", "LAST"),
+                    help="older ID range to collect with time left after the newest IDs")
     args = ap.parse_args()
-    stats = crawl.run(args.out, args.minutes, args.start, log=lambda m: print(m, flush=True))
+    stats = crawl.run(args.out, args.minutes, args.start, log=lambda m: print(m, flush=True),
+                      backfill=tuple(args.backfill) if args.backfill else None)
     print("summary:", ", ".join(f"{k}={v}" for k, v in stats.items()))
 
 

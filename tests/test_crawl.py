@@ -1,4 +1,5 @@
 import json
+import time
 
 from goszakup_crawl import announce, crawl, http
 from goszakup_crawl.announce import Announcement
@@ -50,8 +51,7 @@ def test_next_run_continues_and_rechecks_drafts(tmp_path, monkeypatch):
     # the draft got published; make it old enough to be re-checked
     PAGES[103] = Announcement(103, 200, number="103-1", title="Картриджи")
     state = json.loads((tmp_path / "state.json").read_text())
-    state["forbidden"]["103"]["last_checked"] = "2000-01-01T00:00:00+00:00"
-    state["forbidden"]["103"]["first_seen"] = crawl._now().isoformat()
+    state["forbidden"]["103"]["first_seen"] = "2000-01-01T00:00:00+00:00"  # seen over a day ago
     (tmp_path / "state.json").write_text(json.dumps(state))
     try:
         stats = crawl.run(tmp_path, minutes=1, log=lambda m: None)
@@ -72,3 +72,46 @@ def test_network_error_keeps_id_for_next_run(tmp_path, monkeypatch):
     monkeypatch.setattr(announce, "fetch", broken)
     stats = crawl.run(tmp_path, minutes=1, start=500, log=lambda m: None)
     assert stats["errors"] == 1 and stats["next_id"] == 500
+
+
+def test_draft_rechecked_once_then_dropped(tmp_path, monkeypatch):
+    setup(monkeypatch)
+    crawl.run(tmp_path, minutes=1, start=100, log=lambda m: None)
+    state = json.loads((tmp_path / "state.json").read_text())
+    state["forbidden"]["103"]["first_seen"] = "2000-01-01T00:00:00+00:00"
+    (tmp_path / "state.json").write_text(json.dumps(state))
+
+    stats = crawl.run(tmp_path, minutes=1, log=lambda m: None)  # 103 still a draft
+    assert stats["republished"] == 0
+    assert json.loads((tmp_path / "state.json").read_text())["forbidden"] == {}
+
+
+def test_backfill_runs_after_head_and_finishes(tmp_path, monkeypatch):
+    calls = setup(monkeypatch)
+    PAGES[50] = Announcement(50, 200, number="50-1", title="Принтеры")
+    PAGES[51] = Announcement(51, 403)
+    try:
+        stats = crawl.run(tmp_path, minutes=1, start=100, backfill=(50, 52), log=lambda m: None)
+    finally:
+        del PAGES[50], PAGES[51]
+
+    # head first (100..), backfill only after the head was reached
+    assert calls.index(50) > calls.index(104 + crawl.HEAD_MISSES - 1)
+    assert stats["backfilled"] == 3 and stats["backfill_next"] is None
+    state = json.loads((tmp_path / "state.json").read_text())
+    assert state["backfill"] is None
+    assert "51" not in state["forbidden"]  # backfill drafts are not re-checked
+    assert [r["announce_id"] for r in read_records(tmp_path)] == [100, 102, 50]
+
+
+def test_no_backfill_when_head_not_reached(tmp_path, monkeypatch):
+    calls = setup(monkeypatch)
+
+    def slow_fetch(i, with_lots=False):  # 20 ms per ID: the 0.06 s budget ends long before the head
+        calls.append(i)
+        time.sleep(0.02)
+        return fake_fetch(i)
+
+    monkeypatch.setattr(announce, "fetch", slow_fetch)
+    stats = crawl.run(tmp_path, minutes=0.001, start=100, backfill=(50, 52), log=lambda m: None)
+    assert 50 not in calls and stats["backfilled"] == 0
