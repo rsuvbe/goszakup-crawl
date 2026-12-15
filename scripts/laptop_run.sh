@@ -7,7 +7,13 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 DATA="${CRAWL_DATA_DIR:-$REPO/../goszakup-crawl-data}"
 MINUTES="${CRAWL_MINUTES:-50}"
 
-git -C "$DATA" pull -q --rebase
+# right after boot Wi-Fi may not be up yet: wait up to 3 min for the portal
+for _ in $(seq 18); do
+  curl -s -o /dev/null -m 10 https://old.goszakup.gov.kz/robots.txt && break
+  sleep 10
+done
+# a failed pull must not cost the run: state.json is local, push retries below
+git -C "$DATA" pull -q --rebase || echo "git pull failed, crawling with local state"
 cd "$REPO"
 status=0
 uv run --frozen scripts/crawl.py --out "$DATA/crawl" --minutes "$MINUTES" || status=$?
