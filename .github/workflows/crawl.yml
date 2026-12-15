@@ -1,0 +1,58 @@
+name: crawl
+
+# Every hour; each run works ~50 min and continues from crawl/state.json on
+# the data branch. Crawl-delay 5 s => ~600 IDs per run, ~14k/day, while the
+# portal creates ~3.7k IDs/day, so the crawler catches up and then idles.
+on:
+  schedule:
+    - cron: "7 * * * *"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Crawl budget in minutes"
+        default: "50"
+      start:
+        description: "First ID to check (only to reset state)"
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: crawl
+  cancel-in-progress: false
+
+jobs:
+  crawl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 58
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          ref: data
+          path: databranch
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Crawl
+        run: |
+          start="${{ inputs.start }}"
+          uv run scripts/crawl.py --out databranch/crawl \
+            --minutes "${{ inputs.minutes || '50' }}" ${start:+--start "$start"}
+
+      - name: Commit data
+        if: always()
+        working-directory: databranch
+        run: |
+          git config user.name "goszakup-crawl bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add crawl
+          git diff --cached --quiet && exit 0
+          git commit -q -m "data: $(date -u +%FT%TZ)"
+          for i in 1 2 3 4 5; do
+            git pull --rebase --quiet && git push --quiet && exit 0
+            sleep $((i * 5))
+          done
+          exit 1

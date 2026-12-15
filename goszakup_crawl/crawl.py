@@ -1,0 +1,159 @@
+"""Walk announcement IDs upward and record what is found.
+
+Output (plain files, so a GitHub Actions run can commit them to the public
+data branch; personal data in spec texts is masked, see redact.py):
+  <out>/state.json                       next ID to check + IDs that answered 403
+  <out>/announcements/YYYY-MM-DD.jsonl   one line per announcement seen that day
+
+Every ID costs one request. Only announcements in the MVP category (IT) get
+the extra requests: the lots tab and the tech-spec files, whose text is
+extracted and stored in the line; the files themselves are not kept.
+
+403 means "exists but not public yet" (a draft), so such IDs are re-checked
+on later runs for FORBIDDEN_TTL before being dropped.
+"""
+import json
+import tempfile
+import time
+from dataclasses import asdict
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+
+from . import announce, categories, extract, http, redact, specs
+
+HEAD_MISSES = 30  # this many 404s in a row = we are past the newest announcement
+FORBIDDEN_RECHECK_AFTER = timedelta(hours=6)
+FORBIDDEN_TTL = timedelta(days=14)
+FORBIDDEN_PER_RUN = 100
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _json_default(value):
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    raise TypeError(type(value))
+
+
+class State:
+    def __init__(self, path: Path):
+        self.path = path
+        data = json.loads(path.read_text()) if path.exists() else {}
+        self.next_id: int | None = data.get("next_id")
+        self.forbidden: dict[str, dict] = data.get("forbidden", {})  # id -> {first_seen, last_checked}
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"next_id": self.next_id, "forbidden": self.forbidden}, indent=1, sort_keys=True))
+        tmp.replace(self.path)
+
+    def mark_forbidden(self, ann_id: int) -> None:
+        now = _now().isoformat()
+        entry = self.forbidden.setdefault(str(ann_id), {"first_seen": now})
+        entry["last_checked"] = now
+
+    def recheck_candidates(self) -> list[int]:
+        now = _now()
+        for key, entry in list(self.forbidden.items()):
+            if now - datetime.fromisoformat(entry["first_seen"]) > FORBIDDEN_TTL:
+                del self.forbidden[key]
+        due = [int(k) for k, e in self.forbidden.items()
+               if now - datetime.fromisoformat(e["last_checked"]) > FORBIDDEN_RECHECK_AFTER]
+        return sorted(due)[:FORBIDDEN_PER_RUN]
+
+
+def spec_texts(ann_id: int) -> list[dict]:
+    """Download the announcement's tech specs to a temp dir and keep only their text."""
+    out = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for path in specs.download_specs(Path(tmp), ann_id):
+            doc = extract.extract(path)
+            out.append({"file": path.name, "fmt": doc.fmt, "language": doc.language, "pages": doc.pages,
+                        "needs_ocr": doc.needs_ocr, "error": doc.error, "text": redact.redact(doc.text)})
+    return out
+
+
+def process(ann_id: int) -> dict | None:
+    """Fetch one ID. Returns the JSON record for a public announcement, else None."""
+    ann = announce.fetch(ann_id)
+    if ann.http_status != 200:
+        return {"announce_id": ann_id, "http_status": ann.http_status}
+    record = asdict(ann)
+    record["is_it"] = categories.is_it(ann.title)
+    if record["is_it"]:
+        ann.lots = announce.parse_lots(http.get_text(announce.ANNOUNCE_URL.format(id=ann_id) + "?tab=lots"))
+        record["lots"] = [asdict(lot) for lot in ann.lots]
+        record["specs"] = spec_texts(ann_id)
+    record["fetched_at"] = _now()
+    return record
+
+
+def run(out: Path, minutes: float, start: int | None = None, log=print) -> dict:
+    """Crawl for up to `minutes`. Returns counters for the run summary."""
+    state = State(out / "state.json")
+    if start is not None:
+        state.next_id = start
+    if state.next_id is None:
+        raise SystemExit("no state yet: pass --start with the first announcement ID to check")
+
+    deadline = time.monotonic() + minutes * 60
+    stats = {"public": 0, "it": 0, "forbidden": 0, "republished": 0, "errors": 0}
+    day_file = out / "announcements" / f"{_now():%Y-%m-%d}.jsonl"
+    day_file.parent.mkdir(parents=True, exist_ok=True)
+
+    def write(record: dict) -> None:
+        with day_file.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False, default=_json_default) + "\n")
+
+    def handle(ann_id: int) -> int | None:
+        try:
+            rec = process(ann_id)
+        except Exception as e:  # network trouble: keep the ID for the next run
+            stats["errors"] += 1
+            log(f"{ann_id}: error {e!r}")
+            return None
+        status = rec["http_status"]
+        if status == 200:
+            write(rec)
+            stats["public"] += 1
+            stats["it"] += rec["is_it"]
+            state.forbidden.pop(str(ann_id), None)
+            log(f"{ann_id}: {'IT ' if rec['is_it'] else ''}{rec['title'][:70]}")
+        elif status == 403:
+            state.mark_forbidden(ann_id)
+            stats["forbidden"] += 1
+        return status
+
+    # 1. drafts seen earlier that may be public now
+    for ann_id in state.recheck_candidates():
+        if time.monotonic() > deadline:
+            break
+        if handle(ann_id) == 200:
+            stats["republished"] += 1
+    state.save()
+
+    # 2. new IDs
+    misses = 0
+    while time.monotonic() < deadline:
+        ann_id = state.next_id + misses
+        status = handle(ann_id)
+        if status is None:  # error: stop here, retry this ID next run
+            break
+        if status == 404:
+            misses += 1
+            if misses >= HEAD_MISSES:
+                log(f"reached the newest announcement (next to check: {state.next_id})")
+                break
+            continue
+        state.next_id = ann_id + 1  # 404s before a found ID were gaps, skip them
+        misses = 0
+        state.save()
+    state.save()
+    stats["next_id"] = state.next_id
+    return stats
