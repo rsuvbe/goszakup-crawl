@@ -1,0 +1,11 @@
+[Unit]
+Description=goszakup-crawl: collect new procurement announcements (one ~50 min run)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/Projects/goszakup-crawl/scripts/laptop_run.sh
+TimeoutStartSec=58min
+Nice=10
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin

@@ -11,12 +11,24 @@
 
 ## Данные
 
-Ветка [`data`](../../tree/data), обновляется GitHub Actions каждый час:
+Ветка [`data`](../../tree/data), обновляется каждый час:
 
 - `crawl/state.json` — следующий номер для проверки и черновики на перепроверку;
 - `crawl/announcements/YYYY-MM-DD.jsonl` — по строке на объявление: номер, название, статус, даты, способ закупки, организатор (БИН и название), сумма, признак `is_it`; для IT ещё `lots` и `specs` (текст ТС).
 
-## Запуск
+## Где работает автосбор
+
+Портал не отвечает серверам GitHub Actions (они в США; запросы зависают по таймауту), поэтому ежечасный сбор идёт на машине в Казахстане: `scripts/laptop_run.sh` под таймером systemd (`systemd/goszakup-crawl.timer`). Скрипт подтягивает ветку `data`, собирает ~50 минут и пушит результат.
+
+```
+git worktree add ../goszakup-crawl-data data
+cp systemd/goszakup-crawl.* ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now goszakup-crawl.timer
+```
+
+Пауза 5 секунд общая для всех процессов на машине (файл-блокировка `~/.cache/goszakup-crawl.rate`), так что параллельные запуски не ускоряют запросы к порталу.
+
+## Запуск вручную
 
 ```
 uv sync

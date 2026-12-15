@@ -1,11 +1,10 @@
 name: crawl
 
-# Every hour; each run works ~50 min and continues from crawl/state.json on
-# the data branch. Crawl-delay 5 s => ~600 IDs per run, ~14k/day, while the
-# portal creates ~3.7k IDs/day, so the crawler catches up and then idles.
+# Manual only. The portal does not answer GitHub's US runners (requests time
+# out, checked 2026-12-15), so the hourly crawl runs on a machine in
+# Kazakhstan instead: scripts/laptop_run.sh + systemd/goszakup-crawl.timer.
+# Keep this workflow to re-test reachability from GitHub later.
 on:
-  schedule:
-    - cron: "7 * * * *"
   workflow_dispatch:
     inputs:
       minutes:
