@@ -86,3 +86,14 @@ def test_result_tabs():
     assert c.lot_number == "83848478-ОИ2" and c.amount == Decimal("195000.00") and c.supplier_role == "Победитель"
     [p] = results.parse_protocols((FIX / "announce_protocols.html").read_text())
     assert p.kind == "Протокол итогов" and p.url.startswith("https://v3bl.goszakup.gov.kz/")
+
+
+def test_protocol_panels_found_by_header_and_authors_dropped():
+    page = """<div class="tab-content"><div class="panel-heading"><b>Протокол обсуждения документации</b></div>
+    <table><tr><th>Документ</th><th>Автор</th><th>Организация</th><th>Дата создания</th><th>Подпись</th></tr>
+    <tr><td>prot_pod_1.pdf</td><td>Иванов Иван Иванович</td><td>ГУ "Школа"</td><td>2026-12-09 19:10:44</td><td></td></tr>
+    <tr><td></td><td></td><td></td><td></td><td></td></tr></table></div>Main content end"""
+    [p] = results.parse_protocols(page)
+    assert (p.kind, p.number, p.published_at) == ("Протокол обсуждения документации", "prot_pod_1.pdf",
+                                                 "2026-12-09 19:10:44")
+    assert "Иванов" not in repr(p)

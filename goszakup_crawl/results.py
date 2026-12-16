@@ -117,17 +117,37 @@ def parse_contracts(page: str) -> list[Contract]:
 
 
 def parse_protocols(page: str) -> list[Protocol]:
+    """Panels differ by purchase method ("Протокол итогов": № | date | link | details |
+    status; open tenders also have e.g. "Протокол обсуждения документации": document |
+    author | organisation | created | signature), so columns are found by header.
+    Authors are officials: not kept."""
     out = []
     body = _tab_body(page)
     for panel in re.split(r'<div class="panel-heading">', body)[1:]:
         kind = _text(panel.split("</div>", 1)[0])
+        header: list[str] = []
         for row in re.findall(r"<tr>(.*?)</tr>", panel, re.S):
-            cells = re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)
-            if len(cells) < 3:
+            if "<th" in row:
+                header = [_text(h).lower() for h in re.findall(r"<th[^>]*>(.*?)</th>", row, re.S)]
                 continue
+            cells = re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)
+            if len(cells) < 3 or len(cells) != len(header):
+                continue
+
+            def col(*keys: str) -> str:
+                for i, h in enumerate(header):
+                    if any(k in h for k in keys):
+                        return _text(cells[i])
+                return ""
+
             url = re.search(r'href="(https://v3bl\.goszakup\.gov\.kz/files/download_file/[^"]+)"', row)
-            out.append(Protocol(kind, _text(cells[0]), _text(cells[1]), _text(cells[-1]),
-                                url.group(1) if url else None))
+            number = col("№ протокола") or col("документ")
+            if not number:
+                continue
+            date = col("дата")
+            if not re.match(r"\d{4}-\d\d-\d\d", date):
+                date = ""
+            out.append(Protocol(kind, number, date, col("статус"), url.group(1) if url else None))
     return out
 
 
