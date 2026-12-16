@@ -1,15 +1,99 @@
-"""Procurement categories used to decide which announcements get full processing."""
+"""Procurement categories assigned from the announcement title.
+
+About twenty broad categories, matched by Russian and Kazakh word stems. A
+title can fall into several (e.g. "текущий ремонт служебного автомобиля" is
+both vehicles and construction); the first match in CATEGORIES order is the
+primary one. Titles that match nothing get "other" (many titles say only
+"закупки согласно технической спецификации": those need the lot names).
+
+Every announcement gets its categories at crawl time (no extra requests).
+Lots and tech specs are fetched only when the primary category is in the
+prefetch set (default: IT, the category our evals are labelled on); for the
+rest the agent downloads specs on demand.
+"""
 import re
 
-# MVP category: computers, office and network equipment, software.
-# Matched against announcement titles and lot names (ru + kk word stems).
-IT = re.compile(
-    r"компьютер|ноутбук|принтер|мфу|монитор|сервер|картридж|оргтехник|программн|"
-    r"сетев|коммутатор|маршрутизатор|планшет|проектор|\bIT\b|\bИТ\b|ИТ-|"
-    r"компьютерлік|бағдарламалық",
-    re.I,
-)
+# slug -> (label shown to users, stems). Order matters: earlier = primary, so
+# narrow categories (medical) come before broad ones sharing a stem ("монитор").
+CATEGORIES: dict[str, tuple[str, str]] = {
+    "medical": ("Медицина и лекарства",
+                r"медикамент|лекарств|медицинск|медизделий|изделий медицинск|реагент|реактив|"
+                r"анализатор|шприц|перчатк|вакцин|стоматолог|томограф|рентген|ультразвук|\bузи\b|"
+                r"фетальн|дәрі|медициналық"),
+    "it": ("IT, оргтехника и ПО",
+           r"компьютер|ноутбук|принтер|мфу|многофункциональн\w* устройств|печатн\w* устройств|"
+           r"монитор(?!инг)|сервер|картридж|оргтехник|программн|лицензи\w* (?:на )?(?:по|программ)|"
+           r"сетев\w* оборуд|коммутатор|маршрутизатор|планшет|проектор|жестк\w* диск|флеш|usb|"
+           r"блок\w* питани|\bIT\b|\bИТ\b|ИТ-|информационн\w* (?:систем|ресурс|технолог)|"
+           r"вычислительн|\b1с\b|компьютерлік|бағдарламалық|ақпараттық жүйе"),
+    "telecom": ("Связь и интернет",
+                r"интернет|телефонн|связ[иь]\b|услуг\w* связи|атс\b|телеком|байланыс"),
+    "fuel": ("Топливо и ГСМ",
+             r"бензин|топлив|гсм|горюче|смазочн|аи-?\s?9\d|"
+             r"масл[оа] (?:моторн|индустриальн|трансмисс|гидравлич)|моторн\w* масл|"
+             r"газ\w* (?:сжиж|баллон)|жанар|жағармай|отын"),
+    "food": ("Продукты питания",
+             r"продукт\w* питани|(?:организац|обеспечени|горяч)\w* питани|"
+             r"питани[ея] (?:детей|воспитанник|учащ|пациент|школьник)|молок|молочн|мяс|овощ|"
+             r"фрукт|хлеб|круп|мук[аи]\b|сахар|яйц|кондитер|азық|тамақ"),
+    "vehicles": ("Транспорт и автозапчасти",
+                 r"автомоб(?!\w* дорог)|\bавто\b|автотранспорт|транспортн\w* средств|запасн\w* част|"
+                 r"запчаст|\bшин[ыа]?\b|авторезин|аккумулятор|автобус|перевоз|көлік"),
+    "construction": ("Строительство и ремонт",
+                     r"строительств|строительн|дорог|капитальн\w* ремонт|текущ\w* ремонт|"
+                     r"ремонтн\w* работ|реконструкц|кровл|фасад|плитк|профлист|цемент|кирпич|"
+                     r"бетон|щеб|пиломатериал|краск|сантехни|отопл|труб[аы]?\b|арматур|"
+                     r"счетчик|прибор\w* учета|құрылыс|жөндеу"),
+    "furniture": ("Мебель",
+                  r"мебел|\bстол\b|\bстолы|стул|кресл|шкаф|тумб|стеллаж|диван|жиһаз"),
+    "office": ("Канцтовары и бумага",
+               r"канцеляр|канцтовар|бумаг\w* (?:для )?офис|бумаг[аи] а4|папк|ручк|бланк|"
+               r"журнал\w* (?:учет|регистрац)|кеңсе"),
+    "household": ("Хозтовары и бытовая химия",
+                  r"хозяйственн(?!\w* веден)|хозтовар|моющ|чистящ|бытов\w* хими|туалетн|"
+                  r"стиральн\w* порош|ведр|(?:мешк|пакет)\w* для мусор|тряпк|швабр|ламп|"
+                  r"светильник|светодиод|фонар|электротовар|шаруашылық"),
+    "clothing": ("Одежда и форма",
+                 r"одежд|форменн|костюм|обув|спецодежд|халат|униформ|киім"),
+    "security": ("Охрана и безопасность",
+                 r"охран|видеонаблюден|сигнализац|пожарн|огнетушител|металлоискател|күзет"),
+    "services": ("Хозяйственные услуги",
+                 r"уборк|клининг|вывоз|отход|мусор|дератизац|дезинсекц|дезинфекц|стирк|прачечн|"
+                 r"тазалау"),
+    "insurance": ("Страхование",
+                  r"страхован|сақтандыру"),
+    "media": ("Подписка и СМИ",
+              r"подписк|периодическ\w* издани|газет|журнал\w* на|публикац|"
+              r"размещени\w* (?:информац|материал)|жазылу|басылым"),
+    "training": ("Обучение и мероприятия",
+                 r"обучени|семинар|тренинг|повышени\w* квалификац|организац\w* и проведени|"
+                 r"мероприят|оқыту|біліктілік"),
+    "education": ("Учебные и спортивные товары",
+                  r"учебн|методическ|книг|игрушк|спортивн|инвентар\w* для|наглядн|оқу құрал"),
+    "realestate": ("Аренда и недвижимость",
+                   r"аренд|квартир|жиль|жалға"),
+    "utilities": ("Коммунальные услуги",
+                  r"коммунальн|электроэнерги|электроснабжен|теплоснабжен|теплов\w* энерги|"
+                  r"водоснабжен|водоотведен|коммуналдық"),
+}
+
+OTHER = "other"
+LABELS = {slug: label for slug, (label, _) in CATEGORIES.items()} | {OTHER: "Прочее"}
+_PATTERNS = {slug: re.compile(stems, re.I) for slug, (_, stems) in CATEGORIES.items()}
+
+DEFAULT_PREFETCH = frozenset({"it"})
+
+
+def classify(text: str) -> list[str]:
+    """All categories the text falls into, primary first; ["other"] if none."""
+    found = [slug for slug, pattern in _PATTERNS.items() if pattern.search(text or "")]
+    return found or [OTHER]
+
+
+def primary(text: str) -> str:
+    return classify(text)[0]
 
 
 def is_it(text: str) -> bool:
-    return bool(IT.search(text or ""))
+    """IT is the primary category: a "фетальный монитор" is medical, not IT."""
+    return primary(text) == "it"

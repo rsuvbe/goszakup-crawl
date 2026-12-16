@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from goszakup_crawl import crawl  # noqa: E402
+from goszakup_crawl import categories, crawl  # noqa: E402
 
 
 def main() -> None:
@@ -21,9 +21,15 @@ def main() -> None:
     ap.add_argument("--start", type=int, help="first ID to check (overrides state.json)")
     ap.add_argument("--backfill", type=int, nargs=2, metavar=("FIRST", "LAST"),
                     help="older ID range to collect with time left after the newest IDs")
+    ap.add_argument("--prefetch", default=",".join(sorted(categories.DEFAULT_PREFETCH)),
+                    help="comma-separated primary categories whose lots and specs are fetched "
+                         f"right away (default %(default)s; choices: {', '.join(categories.LABELS)})")
     args = ap.parse_args()
+    prefetch = frozenset(filter(None, args.prefetch.split(",")))
+    if unknown := prefetch - categories.LABELS.keys():
+        ap.error(f"unknown categories: {', '.join(sorted(unknown))}")
     stats = crawl.run(args.out, args.minutes, args.start, log=lambda m: print(m, flush=True),
-                      backfill=tuple(args.backfill) if args.backfill else None)
+                      backfill=tuple(args.backfill) if args.backfill else None, prefetch=prefetch)
     print("summary:", ", ".join(f"{k}={v}" for k, v in stats.items()))
 
 

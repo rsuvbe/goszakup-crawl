@@ -115,3 +115,12 @@ def test_no_backfill_when_head_not_reached(tmp_path, monkeypatch):
     monkeypatch.setattr(announce, "fetch", slow_fetch)
     stats = crawl.run(tmp_path, minutes=0.001, start=100, backfill=(50, 52), log=lambda m: None)
     assert 50 not in calls and stats["backfilled"] == 0
+
+
+def test_categories_and_prefetch_set(tmp_path, monkeypatch):
+    setup(monkeypatch)
+    stats = crawl.run(tmp_path, minutes=1, start=100, log=lambda m: None, prefetch=frozenset({"food"}))
+    food, laptops = read_records(tmp_path)
+    assert food["categories"] == ["food"] and food["specs"][0]["file"] == "ts.pdf"
+    assert laptops["categories"] == ["it"] and laptops["is_it"] and "specs" not in laptops
+    assert stats["prefetched"] == 1 and stats["it"] == 1
