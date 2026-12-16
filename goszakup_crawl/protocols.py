@@ -138,9 +138,10 @@ def _parse_zcp(text: str) -> ParsedProtocol:
             if m := re.search(rf"второе место {_ID}", line):
                 lot.second_id = m.group(1)
             if "несостоявшейся" in line:
-                lot.failed_reason = "pending"   # reason may wrap: decided on the next line
+                # the reason may wrap onto the next line; a footnote listing both reasons follows
+                lot.failed_reason = _failed_reason(line) if _failed_reason(line) != "other" else "pending"
         elif lot.failed_reason == "pending":
-            lot.failed_reason = _failed_reason(prev + " " + line)
+            lot.failed_reason = _failed_reason(prev + " " + line.split("Примечание")[0])
         elif lot.winner_id and not lot.second_id and re.match(_ID, line):
             lot.second_id = line[:12]       # "занявшим второе место" wraps to this line
         elif section == "bids" and (m := _BID_ROW.match(line)):

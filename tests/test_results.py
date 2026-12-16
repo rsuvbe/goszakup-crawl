@@ -30,6 +30,11 @@ ZCP = """Протокол об итогах 1000001-ЗЦП1
 Потенциальными поставщиками представлены следующие ценовые предложения: 0
 Признать государственную закупку Принтер по лоту № 900002-ЗЦП1 несостоявшейся в связи с отсутствием представленных ценовых
 предложений
+Лот № 900004-ЗЦП1
+Потенциальными поставщиками представлены следующие ценовые предложения: 1
+1 ТОО "Один" 230540000005 5220 0 20880 07.12.2026 15:58:48
+Признать государственную закупку по лоту № 900004-ЗЦП1 несостоявшейся в связи с представлением одного ценового предложения
+Примечание: *Одно из следующих значений: «отсутствием представленных ценовых предложений», «представлением одного ценового предложения».
 """
 
 ONE_SOURCE = """Хаттама (казахская часть пропускается)
@@ -48,11 +53,12 @@ ONE_SOURCE = """Хаттама (казахская часть пропускае
 def test_zcp_bids_winner_and_failed_lot():
     p = protocols.parse(ZCP)
     assert p.kind == "zcp"
-    won, failed = p.lots
+    won, failed, single = p.lots
+    assert single.failed_reason == "one_bid"
     assert (won.winner_id, won.second_id, won.bids_declared) == ("900101300001", "230540000002", 2)
     assert won.planned_unit_price == Decimal("8000") and won.quantity == Decimal("20")
     assert (failed.failed_reason, failed.winner_id) == ("no_bids", None)
-    rejected, first, second = p.bids
+    rejected, first, second, _ = p.bids
     assert rejected.rejected and rejected.reject_reason == "Не соответствует требованиям"
     assert first.unit_price == Decimal("3700") and first.total == Decimal("74000")
     assert first.submitted_at == datetime(2026, 12, 7, 10, 10, 9)
