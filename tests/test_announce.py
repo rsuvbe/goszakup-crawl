@@ -3,7 +3,6 @@ from decimal import Decimal
 from pathlib import Path
 
 from goszakup_crawl.announce import parse_general, parse_lots
-from goszakup_crawl.categories import is_it
 
 FIX = Path(__file__).parent / "fixtures"
 
@@ -36,10 +35,3 @@ def test_parse_lots():
     assert lot.unit == "Комплект"
     assert lot.status.startswith("Опубликован")
 
-
-def test_is_it():
-    assert is_it("Ноутбук согласно технической спецификации")
-    assert is_it("Приобретение МФУ и картриджей")
-    assert is_it("Компьютерлік техника сатып алу")
-    assert not is_it("Услуги по вывозу ТБО")
-    assert not is_it("Продукты питания")

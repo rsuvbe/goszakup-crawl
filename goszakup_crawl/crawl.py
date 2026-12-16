@@ -5,9 +5,12 @@ data branch; personal data in spec texts is masked, see redact.py):
   <out>/state.json                       next ID to check + IDs that answered 403
   <out>/announcements/YYYY-MM-DD.jsonl   one line per announcement seen that day
 
-Every ID costs one request. Only announcements in the MVP category (IT) get
-the extra requests: the lots tab and the tech-spec files, whose text is
-extracted and stored in the line; the files themselves are not kept.
+Every ID costs one request. Each announcement gets its categories from the
+title (categories.py, no extra requests). Only announcements whose primary
+category is in the prefetch set (default: IT) get the extra requests: the lots
+tab and the tech-spec files, whose text is extracted and stored in the line;
+the files themselves are not kept. Specs of other categories are fetched on
+demand by the agent.
 
 Order of work in a run: (1) re-check drafts, (2) new IDs up to the newest
 announcement, (3) with the time left, the backfill range (an older gap kept
@@ -81,14 +84,15 @@ def spec_texts(ann_id: int) -> list[dict]:
     return out
 
 
-def process(ann_id: int) -> dict | None:
-    """Fetch one ID. Returns the JSON record for a public announcement, else None."""
+def process(ann_id: int, prefetch: frozenset[str] = categories.DEFAULT_PREFETCH) -> dict:
+    """Fetch one ID. Returns the JSON record (just the status if not public)."""
     ann = announce.fetch(ann_id)
     if ann.http_status != 200:
         return {"announce_id": ann_id, "http_status": ann.http_status}
     record = asdict(ann)
-    record["is_it"] = categories.is_it(ann.title)
-    if record["is_it"]:
+    record["categories"] = categories.classify(ann.title)
+    record["is_it"] = record["categories"][0] == "it"
+    if record["categories"][0] in prefetch:
         ann.lots = announce.parse_lots(http.get_text(announce.ANNOUNCE_URL.format(id=ann_id) + "?tab=lots"))
         record["lots"] = [asdict(lot) for lot in ann.lots]
         record["specs"] = spec_texts(ann_id)
@@ -97,11 +101,13 @@ def process(ann_id: int) -> dict | None:
 
 
 def run(out: Path, minutes: float, start: int | None = None, log=print,
-        backfill: tuple[int, int] | None = None) -> dict:
+        backfill: tuple[int, int] | None = None,
+        prefetch: frozenset[str] = categories.DEFAULT_PREFETCH) -> dict:
     """Crawl for up to `minutes`. Returns counters for the run summary.
 
     start: jump the head cursor to this ID. backfill: (first, last) ID range to
-    collect later with spare time.
+    collect later with spare time. prefetch: primary categories that get
+    lots and spec texts right away.
     """
     state = State(out / "state.json")
     if start is not None:
@@ -112,7 +118,7 @@ def run(out: Path, minutes: float, start: int | None = None, log=print,
         raise SystemExit("no state yet: pass --start with the first announcement ID to check")
 
     deadline = time.monotonic() + minutes * 60
-    stats = {"public": 0, "it": 0, "forbidden": 0, "republished": 0, "errors": 0, "backfilled": 0}
+    stats = {"public": 0, "it": 0, "prefetched": 0, "forbidden": 0, "republished": 0, "errors": 0, "backfilled": 0}
     day_file = out / "announcements" / f"{_now():%Y-%m-%d}.jsonl"
     day_file.parent.mkdir(parents=True, exist_ok=True)
 
@@ -122,7 +128,7 @@ def run(out: Path, minutes: float, start: int | None = None, log=print,
 
     def handle(ann_id: int, remember_draft: bool = True) -> int | None:
         try:
-            rec = process(ann_id)
+            rec = process(ann_id, prefetch)
         except Exception as e:  # network trouble: keep the ID for the next run
             stats["errors"] += 1
             log(f"{ann_id}: error {e!r}")
@@ -132,8 +138,9 @@ def run(out: Path, minutes: float, start: int | None = None, log=print,
             write(rec)
             stats["public"] += 1
             stats["it"] += rec["is_it"]
+            stats["prefetched"] += "specs" in rec
             state.forbidden.pop(str(ann_id), None)
-            log(f"{ann_id}: {'IT ' if rec['is_it'] else ''}{rec['title'][:70]}")
+            log(f"{ann_id}: [{rec['categories'][0]}] {rec['title'][:70]}")
         elif status == 403:
             if remember_draft:
                 state.mark_forbidden(ann_id)
