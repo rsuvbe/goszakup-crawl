@@ -22,3 +22,10 @@ def test_spec_group_names_ru_and_kz():
         assert SPEC_RE.search(name)
     for name in ["Проект договора об электронных закупках", "Конкурсная документация"]:
         assert not SPEC_RE.search(name)
+
+
+def test_key_containers_are_not_specs():
+    from goszakup_crawl.specs import is_key_file
+    assert is_key_file("GOST512_61116fa36e47e733a73920f4ca4c5ccb328683c8.p12")
+    assert is_key_file("key.PFX") and is_key_file("cert.cer ")
+    assert not is_key_file("ТС ноутбук.pdf") and not is_key_file("p12_spec.docx")
