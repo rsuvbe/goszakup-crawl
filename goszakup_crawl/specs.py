@@ -48,15 +48,28 @@ def filename(headers: dict, fallback: str) -> str:
     return re.sub(r"[/\\\x00]", "_", name)[:150]
 
 
+# Digital-signature key containers and certificates sometimes get attached to the
+# documentation by mistake (seen: GOST512_*.p12). They are someone's keys, never a
+# spec: not saved.
+KEY_FILE_RE = re.compile(r"\.(p12|pfx|key|pem|cer|crt|jks|p7b)$", re.I)
+
+
+def is_key_file(name: str) -> bool:
+    return bool(KEY_FILE_RE.search(name.strip()))
+
+
 def download_specs(out: Path, ann_id: int) -> list[Path]:
-    """Save every tech-spec file of one announcement under out/<ann_id>/."""
+    """Save every tech-spec file of one announcement under out/<ann_id>/ (key files skipped)."""
     saved = []
     for group, _name in doc_groups(ann_id):
         if not SPEC_RE.search(_name):
             continue
         for link in file_links(ann_id, group):
             body, headers = get(link)
-            dest = out / str(ann_id) / filename(headers, link.rstrip("/").split("/")[-1])
+            name = filename(headers, link.rstrip("/").split("/")[-1])
+            if is_key_file(name):
+                continue
+            dest = out / str(ann_id) / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(body)
             saved.append(dest)
